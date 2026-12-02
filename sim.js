@@ -38,6 +38,9 @@
 var VW = 720, VH = 360, WORLD_W = 1440, GND = VH - 60;
 var MAX_HP = 100, CHAR_W = 20, CHAR_H = 44, DUCK_H = 28;
 var GRAVITY = 0.55, JUMP_F = -13, SPEED = 3.4;
+// 小ジャンプ：上がっている途中でジャンプのボタンを離すと、上へ向かう速さを JUMP_CUT まで落とす（すぐ離すと低く短い跳び。押しっぱなしでいつもの高さ）
+// 急降下：空中で「しゃがみ」を押した瞬間（頂上の近く＝上へ向かう速さが FF_MIN より遅いか、落ちている途中）、FF_VY 以上の速さで落ち、重力も FF_G 倍になる
+var JUMP_CUT = -6, FF_MIN = -2.5, FF_VY = 8, FF_G = 1.6;
 var REGEN_IDLE = 120, REGEN_INT = 120, REGEN_AMT = 20;   // 2秒のあいだ撃たず撃たれずなら、2秒ごとに20回復
 var SWAP_FRAMES = 10;      // 持ち替えてから撃てるまで
 var BUFFER_FRAMES = 6;     // 押した入力を少しだけ覚えておく（押し損ね・通信のゆらぎの吸収）
@@ -85,7 +88,7 @@ function applySkillPull(pr, r) {
 var LAND_LAG_SOFT = 6;     // 撃たずに跳んだときの着地の待ち（6フレーム＝0.1秒）。ふつうの移動・弾よけはキビキビ動けるように
 var HIT_FRAMES = 14;
 var GREN_G = 0.42, GREN_VY = -6.0, GREN_LIFE = 120;   // グレネード：重力を強めて、遠くには届きにくい弧に
-var PROTO = 14;            // 通信の形式。変えたら上げる（古いページのまま対戦しないように）。5＝2v2 を追加、6＝着地の待ち（LAND_LAG）、7＝レールガン34・LMG20発、8＝撃たない跳びの着地の待ちを短く、9＝回避ロール、10＝弱い武器の強化（グレネード・ピストル・リボルバー・レールガン）、11＝バウンドボール、12＝ランク（8つ×Ⅰ〜Ⅲ・記号が変わった）、13＝バウンドボールをやめてフォーカスライフル、14＝スキル（ロールのボタンが選んだスキルになる）
+var PROTO = 15;            // 通信の形式。変えたら上げる（古いページのまま対戦しないように）。15＝小ジャンプ・急降下（ジャンプの押しっぱなし jh を送る）。5＝2v2 を追加、6＝着地の待ち（LAND_LAG）、7＝レールガン34・LMG20発、8＝撃たない跳びの着地の待ちを短く、9＝回避ロール、10＝弱い武器の強化（グレネード・ピストル・リボルバー・レールガン）、11＝バウンドボール、12＝ランク（8つ×Ⅰ〜Ⅲ・記号が変わった）、13＝バウンドボールをやめてフォーカスライフル、14＝スキル（ロールのボタンが選んだスキルになる）
 
 // ---- 武器 ----
 // kind: melee=近接 / bullet=弾 / pellet=散弾 / grenade=放物線で飛んで爆発 / beam=溜めてから撃つ貫通ビーム / focus=押して狙いを絞り、離した瞬間に撃つ
@@ -647,7 +650,7 @@ function newChar(side, x, y, dir, loadout, skill) {
     swT: 0, recT: 0, kbT: 0, bx: 0, by: 0, bdir: 0,
     healUsed: false, idle: 0, regen: 0, groundSince: -1, airShot: false, lastShot: -999,
     inL: false, inR: false, inDuck: false, inFire: false, wantSlot: 0,
-    jumpBuf: 0, shootBuf: 0, healReq: false, reloadReq: false,
+    jumpBuf: 0, shootBuf: 0, healReq: false, reloadReq: false, inJH: false, cut: 0, ff: 0, pDuck: false,
     rollT: 0, rollCD: 0, rollDir: 1, rollBuf: 0,
     skill: cleanSkill(skill) || 'roll', skCD: 0, skBuf: 0, pierce: 0, parryT: 0, hist: null, histI: 0, histN: 0
   };
@@ -656,7 +659,7 @@ function weaponOf(c) { return WEAPONS[c.load[c.slot]]; }
 // 入力：left/right/duck/fire は押しっぱなしの状態、jump/shoot/heal/reload は押した瞬間
 function setInput(c, i) {
   if (!i) return;
-  c.inL = !!i.left; c.inR = !!i.right; c.inDuck = !!i.duck; c.inFire = !!i.fire;
+  c.inL = !!i.left; c.inR = !!i.right; c.pDuck = c.inDuck; c.inDuck = !!i.duck; c.inFire = !!i.fire; c.inJH = !!i.jh;
   if (i.slot === 0 || i.slot === 1 || i.slot === 2) c.wantSlot = i.slot;
   if (i.jump) c.jumpBuf = BUFFER_FRAMES;
   if (i.shoot) c.shootBuf = BUFFER_FRAMES;
@@ -929,13 +932,13 @@ function cpuSeedLoad(seed, diff) { var r = rng((seed ^ 0x5bd1e995) >>> 0); retur
 // CPU戦の CPU のスキル（種で決まる。サーバーの計算し直しと同じ物になる）。鬼帝はロール（使わない）
 function cpuSeedSkill(seed, diff) { if (diff === 'emperor') return 'roll'; var r = rng((seed ^ 0x2c1b3c6d) >>> 0); return SKILL_IDS[Math.floor(r() * SKILL_IDS.length)]; }
 function roundRng(seed, round) { return rng((seed + Math.imul(round + 1, 0x9E3779B1)) >>> 0); }
-// 1フレームの操作を数1つに：左1 右2 しゃがみ4 押しっぱなし8 跳ぶ16 撃つ32 回復64 リロード128 転がる256、武器の番号×512、スキル2048
+// 1フレームの操作を数1つに：左1 右2 しゃがみ4 押しっぱなし8 跳ぶ16 撃つ32 回復64 リロード128 転がる256、武器の番号×512、スキル2048、ジャンプの押しっぱなし4096
 function packInput(i) {
   return (i.left ? 1 : 0) | (i.right ? 2 : 0) | (i.duck ? 4 : 0) | (i.fire ? 8 : 0) | (i.jump ? 16 : 0) | (i.shoot ? 32 : 0) |
-    (i.heal ? 64 : 0) | (i.reload ? 128 : 0) | (i.roll ? 256 : 0) | ((i.slot === 1 || i.slot === 2 ? i.slot : 0) * 512) | (i.skill ? 2048 : 0);
+    (i.heal ? 64 : 0) | (i.reload ? 128 : 0) | (i.roll ? 256 : 0) | ((i.slot === 1 || i.slot === 2 ? i.slot : 0) * 512) | (i.skill ? 2048 : 0) | (i.jh ? 4096 : 0);
 }
 function unpackInput(v) {
-  return { left: !!(v & 1), right: !!(v & 2), duck: !!(v & 4), fire: !!(v & 8), jump: !!(v & 16), shoot: !!(v & 32), heal: !!(v & 64), reload: !!(v & 128), roll: !!(v & 256), slot: ((v >> 9) & 3) % 3, skill: !!(v & 2048) };
+  return { left: !!(v & 1), right: !!(v & 2), duck: !!(v & 4), fire: !!(v & 8), jump: !!(v & 16), shoot: !!(v & 32), heal: !!(v & 64), reload: !!(v & 128), roll: !!(v & 256), slot: ((v >> 9) & 3) % 3, skill: !!(v & 2048), jh: !!(v & 4096) };
 }
 // 同じ操作が続くところはまとめる：「値.回数」を , でつなぐ（36進数）
 function logAdd(L, v) { var n = L.length; if (n && L[n - 1][0] === v) L[n - 1][1]++; else L.push([v, 1]); }
@@ -948,7 +951,7 @@ function logDecode(s) {
     var m = /^([0-9a-z]{1,3})(?:\.([0-9a-z]{1,5}))?$/.exec(parts[i]);
     if (!m) return null;
     var v = parseInt(m[1], 36), n = m[2] ? parseInt(m[2], 36) : 1;
-    if (v > 4095 || n < 1 || out.length + n > REPLAY_MAX_FRAMES) return null;
+    if (v > 8191 || n < 1 || out.length + n > REPLAY_MAX_FRAMES) return null;
     for (var k = 0; k < n; k++) out.push(v);
   }
   return out;
@@ -1046,8 +1049,18 @@ function stepChar(w, c, t, ev, vis) {
   }
   if (c.jumpBuf > 0) {
     var landWait = c.onGround && c.groundSince >= 0 && w.frame - c.groundSince < landLag(c);
-    if (c.onGround && !busy && c.kbT <= 0 && !landWait) { c.vy = JUMP_F; c.jumpBuf = 0; ev.push({ t: 'jump', who: c.side }); }
+    if (c.onGround && !busy && c.kbT <= 0 && !landWait) { c.vy = JUMP_F; c.jumpBuf = 0; c.cut = 1; c.ff = 0; ev.push({ t: 'jump', who: c.side }); }
     else if (!landWait) c.jumpBuf--;   // 着地の待ちの間は、押したジャンプを覚えておき、待ちが明けたら跳ぶ
+  }
+  // 小ジャンプ：跳んで上がっている途中でボタンを離したら、そこで勢いを落とす
+  if (c.cut && !c.onGround) {
+    if (!c.inJH && c.vy < JUMP_CUT) { c.vy = JUMP_CUT; c.cut = 0; }
+    else if (c.vy >= JUMP_CUT) c.cut = 0;
+  }
+  // 急降下：空中で「しゃがみ」を押した瞬間（押しっぱなしのままでは起きない）。吹き飛ばされている間は出せない
+  if (!c.onGround && !c.ff && c.inDuck && !c.pDuck && c.vy > FF_MIN && c.kbT <= 0 && !(c.rollT > 0)) {
+    c.ff = 1; c.cut = 0; if (c.vy < FF_VY) c.vy = FF_VY;
+    ev.push({ t: 'ffall', who: c.side, x: c.x + CHAR_W / 2, y: c.y + CHAR_H / 2 });
   }
   // 向きと移動（撃つより先に向きを決めるので、振り向きながら撃てる）
   var sp = SPEED * (W.move || 1) * (c.chg > 0 ? 0.4 : 1) * (c.foc > 0 ? W.slow || 1 : 1);
@@ -1078,7 +1091,7 @@ function stepChar(w, c, t, ev, vis) {
     else c.shootBuf--;
   }
   physics(w, c, ev);
-  if (c.onGround) { if (c.groundSince < 0) c.groundSince = w.frame; }
+  if (c.onGround) { if (c.groundSince < 0) { c.groundSince = w.frame; if (c.ff) ev.push({ t: 'fland', who: c.side, x: c.x + CHAR_W / 2, y: c.y + CHAR_H }); } c.ff = 0; c.cut = 0; }
   else { if (c.groundSince >= 0) c.airShot = false; c.groundSince = -1; }   // 地面を離れたら、この跳びで撃ったかを数え直す
   if (shot && !c.onGround) c.airShot = true;                               // 空中で撃った・振った → 着地の待ちが長くなる
   // 自然回復
@@ -1149,7 +1162,7 @@ function useSkill(w, c, ev) {
     if (!c.histN) return false;
     var h = c.hist[c.histN < S.back ? 0 : c.histI];  // いちばん古い記録＝ back フレーム前
     ev.push({ t: 'rewind', who: c.side, fx: c.x, fy: c.y, x: h[0], y: h[1] });
-    c.x = h[0]; c.y = h[1]; c.vx = 0; c.vy = 0; c.onGround = false; c.groundSince = -1;
+    c.x = h[0]; c.y = h[1]; c.vx = 0; c.vy = 0; c.onGround = false; c.groundSince = -1; c.ff = 0; c.cut = 0;   // 急降下・小ジャンプの途中でも、戻ったらふつうに落ちる
     if (h[2] > c.hp && S.hp > 0) { c.hp = c.hp + Math.round((h[2] - c.hp) * S.hp); c.hpFrac = c.hp; }   // 減った体力の hp の割合だけ戻る（全部戻すと、CPU 同士で勝率74%と強すぎた）
     c.rollT = 0; c.kbT = 0; c.burst = 0; c.chg = 0;
     if (c.foc > 0) { c.foc = 0; ev.push({ t: 'focusx', who: c.side }); }
@@ -1363,7 +1376,7 @@ function explode(w, b, t, ev, vis, x, y, direct) {
 // ---- 物理（足場は上からだけ乗れる。遮蔽物は横からぶつかる）----
 function physics(w, c, ev) {
   var i, s;
-  c.vy += GRAVITY;
+  c.vy += c.ff ? GRAVITY * FF_G : GRAVITY;
   c.x += c.vx;
   for (i = 0; i < w.solids.length; i++) {
     s = w.solids[i];
@@ -1404,7 +1417,7 @@ function packChar(c) {
     ducking: c.ducking, onGround: c.onGround, slot: c.slot, wid: c.load[c.slot], am: c.ammo.slice(),
     cool: c.cool, coolMax: c.coolMax, rl: c.rl, rlMax: c.rlMax, chg: c.chg, fo: c.foc, heal: c.healUsed,
     sw: c.swT, rc: c.recT, kb: c.kbT, bx: r1(c.bx), by: r1(c.by), bd: c.bdir, ro: c.rollT, rcd: c.rollCD, rd: c.rollDir,
-    sc: c.skCD, pi: c.pierce ? 1 : 0, pa: c.parryT };
+    sc: c.skCD, pi: c.pierce ? 1 : 0, pa: c.parryT, ff: c.ff ? 1 : 0 };
 }
 // 分身（スキル decoy）：見た目に要るものだけ
 function packDecoys(w) {
@@ -1468,6 +1481,18 @@ function aiAt(t) {
 var CPU_LOADOUTS = [[2, 3, 1], [4, 6, 3], [5, 8, 11], [7, 4, 10], [9, 2, 1], [6, 5, 3], [8, 11, 4], [7, 10, 5], [2, 6, 1], [3, 8, 5],
   [6, 3, 12], [7, 2, 13], [4, 8, 14], [9, 11, 12], [2, 5, 13], [3, 6, 14], [16, 4, 1], [16, 8, 12]];
 function cpuLoadout(rnd) { var r = rnd || Math.random; return CPU_LOADOUTS[Math.floor(r() * CPU_LOADOUTS.length)].slice(); }
+// ランダム武器モード：ちがう武器を3つ。近接ばかりにならないよう、撃つ武器を2つ以上にする（ふたりとも同じ3つを使う）
+function randomLoadout(rnd) {
+  var r = rnd || Math.random, ids = WEAPON_IDS.slice(), out = [];
+  for (var i = ids.length - 1; i > 0; i--) { var j = Math.floor(r() * (i + 1)), t = ids[i]; ids[i] = ids[j]; ids[j] = t; }
+  var melee = 0;
+  for (var k = 0; k < ids.length && out.length < 3; k++) {
+    var isM = WEAPONS[ids[k]].kind === 'melee';
+    if (isM && melee >= 1) continue;
+    out.push(ids[k]); if (isM) melee++;
+  }
+  return out;
+}
 // 鬼帝の武器：どの相手にも強かった組み合わせ（リボルバー・SMG・ナイフ／SMG・ナイフ・レールガン／ピストル・AR・ナイフ）から選ぶ
 var EMPEROR_LOADOUTS = [[8, 4, 1], [4, 1, 11], [2, 6, 1]];
 function emperorLoadout(rnd) { var r = rnd || Math.random; return EMPEROR_LOADOUTS[Math.floor(r() * EMPEROR_LOADOUTS.length)].slice(); }
@@ -2091,7 +2116,16 @@ function focusRelease(b, W) {
   return R() < 0.5 ? W.full - 4 - Math.floor(R() * 14) : W.full + W.win + Math.floor(R() * 12);   // 早すぎ・遅すぎ
 }
 function mine(w, side, own) { return own === side || (w.teams && teamOf(own) === teamOf(side)); }   // 自分か味方の弾
+// CPU の操作：跳んだら上がりきるまでボタンを押したまま（いつもの高さ）。空中で「しゃがみ」を押し始めない（急降下はしない）
 function think(b, w, side) {
+  var inp = thinkCore(b, w, side), me = w.chars[side];
+  if (me && !me.dead) {
+    if (inp.jump || (!me.onGround && me.vy < 0)) inp.jh = true;
+    if (!me.onGround && !me.inDuck) inp.duck = false;
+  }
+  return inp;
+}
+function thinkCore(b, w, side) {
   var cfg = b.cfg, R = b.rnd, me = w.chars[side], op = w.teams ? pickFoe(b, w, side, me) : w.chars[other(side)];
   if (!op) return { left: false, right: false, duck: false, fire: false, slot: b.wantSlot };
   var inp = { left: false, right: false, duck: false, fire: false, slot: b.wantSlot };
@@ -2679,7 +2713,7 @@ function titleOk(id, ctx) {
 
 var api = {
   VW: VW, VH: VH, WORLD_W: WORLD_W, GND: GND, MAX_HP: MAX_HP, CHAR_W: CHAR_W, CHAR_H: CHAR_H, DUCK_H: DUCK_H, HIT_FRAMES: HIT_FRAMES,
-  GRAVITY: GRAVITY, JUMP_F: JUMP_F, LAND_LAG: LAND_LAG, LAND_LAG_SOFT: LAND_LAG_SOFT, landLag: landLag, ROLL_T: ROLL_T, ROLL_IF: ROLL_IF, ROLL_CD: ROLL_CD, rollSafe: rollSafe, SPEED: SPEED, SWAP_FRAMES: SWAP_FRAMES, PROTO: PROTO, GREN_G: GREN_G,
+  GRAVITY: GRAVITY, JUMP_F: JUMP_F, JUMP_CUT: JUMP_CUT, FF_MIN: FF_MIN, FF_VY: FF_VY, FF_G: FF_G, LAND_LAG: LAND_LAG, LAND_LAG_SOFT: LAND_LAG_SOFT, landLag: landLag, ROLL_T: ROLL_T, ROLL_IF: ROLL_IF, ROLL_CD: ROLL_CD, rollSafe: rollSafe, SPEED: SPEED, SWAP_FRAMES: SWAP_FRAMES, PROTO: PROTO, GREN_G: GREN_G,
   WEAPONS: deepFreeze(WEAPONS), WEAPON_IDS: deepFreeze(WEAPON_IDS), DEFAULT_LOADOUT: deepFreeze(DEFAULT_LOADOUT),
   STAGES: deepFreeze(STAGES), STAGE_POOL: STAGE_POOL, AI_LEVELS: deepFreeze(AI_LEVELS),
   LOOK_SIZES: deepFreeze(LOOK_SIZES), LOOK_KEYS: deepFreeze(LOOK_KEYS), LOOK_DEV: deepFreeze(LOOK_DEV), cleanLook: cleanLook,
@@ -2699,7 +2733,7 @@ var api = {
   TEAM_SLOTS: deepFreeze(TEAM_SLOTS.slice()), teamOf: teamOf, newTeamWorld: newTeamWorld, stepTeam: stepTeam, teamResult: teamResult, foes: foes, newTarget: newTarget, stepRange: stepRange, newChar: newChar, setInput: setInput, step: step,
   stepChar: stepChar, stepShots: stepShots, physics: physics, canFire: canFire, weaponOf: weaponOf, muzzleY: muzzleY,
   packChar: packChar, packShots: packShots, blockAt: blockAt,
-  newBrain: newBrain, think: think, cpuLoadout: cpuLoadout, emperorLoadout: emperorLoadout, aiForRate: aiForRate, aiAt: aiAt, SKILLS: deepFreeze(SKILLS), SKILL_IDS: SKILL_IDS, cleanSkill: cleanSkill, SKILL_TICKET_LV: SKILL_TICKET_LV, skillTicketsEarned: skillTicketsEarned, cleanSkills: cleanSkills, skillTickets: skillTickets, skillPull: skillPull, applySkillPull: applySkillPull, cpuSeedSkill: cpuSeedSkill, packDecoys: packDecoys, decideTactic: decideTactic,
+  newBrain: newBrain, think: think, randomLoadout: randomLoadout, cpuLoadout: cpuLoadout, emperorLoadout: emperorLoadout, aiForRate: aiForRate, aiAt: aiAt, SKILLS: deepFreeze(SKILLS), SKILL_IDS: SKILL_IDS, cleanSkill: cleanSkill, SKILL_TICKET_LV: SKILL_TICKET_LV, skillTicketsEarned: skillTicketsEarned, cleanSkills: cleanSkills, skillTickets: skillTickets, skillPull: skillPull, applySkillPull: applySkillPull, cpuSeedSkill: cpuSeedSkill, packDecoys: packDecoys, decideTactic: decideTactic,
   RATE_START: RATE_START, RATE_FLOOR: RATE_FLOOR, TIER_MIN: deepFreeze(TIER_MIN), BOT_TIER_CAP: BOT_TIER_CAP,
   RATE_WIN: RATE_WIN, RATE_LOSS: deepFreeze(RATE_LOSS), RATE_TOP: RATE_TOP, RATE_LOSS_MIN: deepFreeze(RATE_LOSS_MIN), RATE_FLOOR_FROM: RATE_FLOOR_FROM, RATE_FLOOR_TO: RATE_FLOOR_TO, RATE_BOOST_TO: RATE_BOOST_TO, RATE_BOOST: RATE_BOOST, SCORE_MULT: deepFreeze(SCORE_MULT), scoreMult: scoreMult, RATE_TOP_GAIN: deepFreeze(RATE_TOP_GAIN), RATE_TOP_LOSS: RATE_TOP_LOSS, SEASON_DROP_N: SEASON_DROP, SEASON_FLOOR_TIER: SEASON_FLOOR_TIER,
   RANKS: deepFreeze(RANKS), RANK_KEYS: deepFreeze(RANK_KEYS), TIER_KEYS: deepFreeze(TIER_KEYS), rankOf: rankOf, RANK_ART: deepFreeze(RANK_ART), artOfTier: artOfTier,

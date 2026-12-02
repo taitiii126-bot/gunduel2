@@ -138,6 +138,7 @@ function packFx(ev) {
       case 'spark': out.push({ t: 'spark', x: r1(e.x), y: r1(e.y), own: e.own }); break;
       case 'heal': out.push({ t: 'heal', who: e.who, x: r1(e.x), y: r1(e.y) }); break;
       case 'roll': out.push({ t: 'roll', who: e.who, dir: e.dir }); break;
+      case 'ffall': case 'fland': out.push({ t: e.t, who: e.who, x: r1(e.x), y: r1(e.y) }); break;   // 急降下の始まりと着地（土ぼこりの演出）
       case 'rolldodge': out.push({ t: 'rolldodge', who: e.who, by: e.by }); break;
       // スキル：使った・反射した・分身・巻き戻し（画面の演出用）
       case 'skill': out.push({ t: 'skill', who: e.who, k: e.k }); break;
@@ -162,6 +163,7 @@ class Room {
     this.frame = 0; this.timers = new Set(); this.closed = false; this.closeTimer = null;
     this.stage = FORCE_STAGE || STAGE; this.stagePick = FORCE_STAGE ? null : stageOptions(); this.votes = {};   // ステージ投票
     this.matchLive = false; this.roundsDone = 0;
+    this.randomW = false;   // ランダム武器モード：試合前とラウンドごとに、ふたりとも同じ3つの武器をサーバーが配る（選べない）
     this.later(() => {
       if (this.phase !== 'waiting') return;
       this.broadcast({ type: 'error', code: 'room_timeout', msg: '相手が来なかったため部屋を閉じました' });
@@ -226,7 +228,7 @@ class Room {
   // BOT の操作（人が押すかわりに、考えた結果を入れる）
   botInput(p, slot) {
     const inp = SIM.think(p.brain, this.world, slot);
-    p.input = { left: !!inp.left, right: !!inp.right, duck: !!inp.duck, fire: !!inp.fire, slot: inp.slot | 0 };
+    p.input = { left: !!inp.left, right: !!inp.right, duck: !!inp.duck, fire: !!inp.fire, slot: inp.slot | 0, jh: !!inp.jh };
     if (inp.jump) p.jumpReq = true;
     if (inp.shoot) p.shootReq = true;
     if (inp.heal) p.healReq = true;
@@ -257,6 +259,7 @@ class Room {
   // 最大 ms まで待つ。両者が準備完了を押したら、earliest（VS画面が終わる時刻）を待ってすぐ始める
   beginWait(kind, ms, minMs) {
     const now = Date.now();
+    if (this.randomW && (kind === 'prep' || kind === 'pick')) { const L = SIM.randomLoadout(); for (const s of SLOTS) if (this.players[s]) this.players[s].loadout = L.slice(); }
     this.waitState = { kind, earliest: now + (minMs || 0), until: now + (minMs || 0) + ms, ready: { a: false, b: false } };
     this.waitTimer = this.later(() => this.endWait(), (minMs || 0) + ms);
     // BOTは人と同じくらいの間をおいて準備完了を押す
@@ -271,7 +274,7 @@ class Room {
   // BOT も、試合前とラウンド間に武器を選び直す：強い組み合わせから、相手（人）の今の武器に強いものを（bots.pickLoadout）
   botPick(s, kind) {
     const w = this.waitState, p = this.players[s], o = this.players[other(s)];
-    if (this.closed || !w || w.ready[s] || (kind !== 'prep' && kind !== 'pick') || !p || !p.bot || !o || o.bot) return;
+    if (this.closed || !w || w.ready[s] || (kind !== 'prep' && kind !== 'pick') || !p || !p.bot || !o || o.bot || this.randomW) return;
     p.loadout = require('./bots').pickLoadout(o.loadout, p.aiRate || p.rate, Math.random, p.fav);
   }
   sendWait() {
@@ -283,7 +286,7 @@ class Room {
       if (!p) continue;
       this.send(p, { type: 'wait', kind: w.kind, ms: Math.max(0, w.until - now), vsMs: Math.max(0, w.earliest - now),
         ready: { me: !!w.ready[s], opp: !!(o && w.ready[other(s)]) },
-        mine: p.loadout, opp: o ? o.loadout : null,
+        mine: p.loadout, opp: o ? o.loadout : null, fixed: !!this.randomW, rnd: !!this.randomW,
         stage: this.stage,
         stages: w.kind === 'stage' ? this.stagePick : null,
         votes: w.kind === 'stage' ? { me: this.votes[s] || null, opp: o ? (this.votes[other(s)] || null) : null } : null });
@@ -314,7 +317,7 @@ class Room {
   // ラウンド間だけ、持っていく武器を変えられる（形は必ず直す）
   setLoadout(slot, v) {
     const w = this.waitState, p = this.players[slot];
-    if (!w || (w.kind !== 'pick' && w.kind !== 'prep') || !p || w.ready[slot]) return;
+    if (!w || (w.kind !== 'pick' && w.kind !== 'prep') || !p || w.ready[slot] || this.randomW) return;
     p.loadout = SIM.cleanLoadout(v, false);
     this.sendWait();
   }
@@ -470,7 +473,7 @@ class Room {
         if (p.togN > MACRO_TOGGLES_PER_SEC && p.fastSecs + 1 >= MACRO_SECONDS) this.flag(p, '入力の切り替えが人間離れした速さ（マクロの疑い）');
       }
     }
-    p.input.left = left; p.input.right = right; p.input.duck = duck; p.input.fire = !!i.fire;
+    p.input.left = left; p.input.right = right; p.input.duck = duck; p.input.fire = !!i.fire; p.input.jh = !!i.jh;
     if (!i.fire && typeof i.fc === 'number' && i.fc > 0) p.focClaim = Math.min(600, i.fc | 0);   // フォーカスライフルを離したときの手元の長さ（SIM.FOCUS_TOL まで使う）
     if (i.slot === 0 || i.slot === 1 || i.slot === 2) p.input.slot = i.slot;
     else if (typeof i.weapon === 'number' && p.loadout.indexOf(i.weapon) >= 0) p.input.slot = p.loadout.indexOf(i.weapon);
@@ -522,7 +525,7 @@ class Room {
         if (p.bot) this.botInput(p, s);
         const inp = p.input;
         const i = { left: inp.left, right: inp.right, duck: inp.duck, fire: inp.fire, slot: inp.slot,
-          jump: p.jumpReq, shoot: p.shootReq, heal: p.healReq, reload: p.reloadReq, roll: p.rollReq, fc: p.focClaim || 0 };
+          jump: p.jumpReq, jh: !!inp.jh, shoot: p.shootReq, heal: p.healReq, reload: p.reloadReq, roll: p.rollReq, fc: p.focClaim || 0 };
         SIM.setInput(c, i);
         p.jumpReq = false; p.shootReq = false; p.healReq = false; p.reloadReq = false; p.rollReq = false; p.focClaim = 0;
         // 自動操作の見張り（CPU戦と同じ SIM.watch*。基準は sim.js の WATCH）
