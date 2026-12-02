@@ -316,6 +316,7 @@ function cpuEnd(u, m, ip) {
   cpuTickets.delete(u.id);   // 1回だけ
   const diff = typeof m.diff === 'string' ? m.diff : '', stage = typeof m.stage === 'string' ? m.stage : '';
   if (!Array.isArray(m.logs) || !Array.isArray(m.loads)) return { ok: false, why: 'bad' };
+  if (m.v !== SIM.PROTO) return { ok: false, why: 'old' };   // 古いページの記録は、今の計算では合わない（小ジャンプなど）
   // 鬼帝は、神に勝った記録（サーバーのもの）がある人だけ
   if (diff === 'emperor') { const pr = auth.profileOf(u.id); if (!(pr && pr.tierProgress && pr.tierProgress.god && pr.tierProgress.god.beat)) return { ok: false, why: 'locked' }; }
   const t0 = Date.now(), R = SIM.replayCpu({ seed: t.seed, diff, stage, loads: m.loads, logs: m.logs, skill: auth.skillOf(u.id, m.skill) });   // スキルは持っている物だけ（持っていなければロールで計算し直す）
@@ -532,7 +533,7 @@ function queueSec(q) { return Math.floor((Date.now() - q.at) / 1000); }
 // 組み合わせ：レート順に並べて、となり同士が許せる差なら組ませる
 const suspectOf = ws => !!(ws.account && auth.inSuspectPool(ws.account.uid));
 function queueTick() {
-  for (const mode of ['ranked', 'casual']) {
+  for (const mode of ['ranked', 'casual', 'random']) {
     const list = [];
     for (const [ws, q] of queue) if (q.mode === mode) list.push({ ws, q, sec: queueSec(q) });
     list.sort((a, b) => a.q.rate - b.q.rate);
@@ -556,7 +557,7 @@ function pairUp(A, B, mode) {
   if (rooms.size >= MAX_ROOMS) return false;
   queue.delete(A.ws); queue.delete(B.ws);
   const room = openRoom();
-  room.ranked = mode === 'ranked';
+  room.ranked = mode === 'ranked'; room.randomW = mode === 'random';
   room.join(A.ws, A.q.info); room.join(B.ws, B.q.info);
   for (const p of [A, B]) send(p.ws, { type: 'match_found', roomId: room.id, slot: p.ws.slot, mode, ranked: room.ranked });
   log('match', room.id, mode, A.q.rate + ' vs ' + B.q.rate, '(waited ' + A.sec + 's/' + B.sec + 's)');
@@ -599,7 +600,7 @@ function startBotMatch(ws, q) {
   if (!bots || rooms.size >= MAX_ROOMS) return false;
   queue.delete(ws);
   const room = openRoom();
-  room.ranked = q.mode === 'ranked';
+  room.ranked = q.mode === 'ranked'; room.randomW = q.mode === 'random';
   if (!room.join(ws, q.info)) { room.close(); return false; }
   // ランクは本人のレート、カジュアルは「その場の強さ」（勝つほど上がる）を基準にする
   const level = q.mode === 'ranked' ? q.rate : botLevelFor(ws, q.rate);
@@ -853,7 +854,7 @@ function onMessage(ws, raw) {
     case 'queue': {
       if (ws.room || queue.has(ws)) return;
       if (m.v !== SIM.PROTO) return send(ws, { type: 'error', code: 'reload', msg: 'ゲームが更新されました。ページを再読み込みしてください' });
-      const mode = m.mode === 'ranked' ? 'ranked' : 'casual';
+      const mode = m.mode === 'ranked' ? 'ranked' : m.mode === 'random' ? 'random' : 'casual';   // random：ランダム武器（レートは動かない）
       if ((REQUIRE_LOGIN || mode === 'ranked') && !ws.account) {
         return send(ws, { type: 'error', code: 'login_required', msg: mode === 'ranked' ? 'ランクマッチにはDiscordログインが必要です' : 'オンライン対戦にはDiscordログインが必要です' });
       }

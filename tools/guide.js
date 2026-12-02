@@ -77,6 +77,20 @@ function reachSegs(wid) {
   return seg;
 }
 // ハンマーで吹き飛ばしたときに、相手が動く距離（px）
+// ジャンプの高さと空中にいる時間：押しっぱなし・すぐ離す（小ジャンプ）・頂上で急降下
+function hopStats() {
+  const one = (holdF, ffAt) => {
+    const w = settled('flat', [2, 3, 1]), a = w.chars.a, y0 = a.y;
+    let top = 0, air = 0;
+    for (let f = 0; f < 120; f++) {
+      SIM.setInput(a, { jump: f === 0, jh: f < holdF, duck: ffAt != null && f >= ffAt }); SIM.setInput(w.chars.b, {}); SIM.step(w, []);
+      top = Math.max(top, y0 - a.y); if (!a.onGround) air++; else if (f > 2) break;
+    }
+    return { top, air };
+  };
+  const full = one(999), tap = one(0), ff = one(999, Math.round(-SIM.JUMP_F / SIM.GRAVITY));
+  return { fullM: m1(full.top), fullS: sec(full.air), tapM: m1(tap.top), tapS: sec(tap.air), ffS: sec(ff.air) };
+}
 function knockDist() {
   const w = settled('flat', [14, 2, 3]), a = w.chars.a, b = w.chars.b;
   a.x = 300; b.x = 330; a.dir = 1; b.dir = -1;
@@ -120,7 +134,7 @@ const G = (() => {
     winRounds: srcConst('game.js', 'WIN_ROUNDS'),
     pellets: SIM.WEAPONS[5].pellets, pointBlank: SIM.WEAPONS[5].dmg * SIM.WEAPONS[5].pellets,
     windS: sec(SIM.WEAPONS[14].wind), kbM: m1(knockDist()), kbS: sec(SIM.WEAPONS[14].kbT),
-    chargeMoveP: chargeMove(), monthStartJst: (24 - SIM.SEASON_TZ_MIN / 60 + 9) % 24
+    chargeMoveP: chargeMove(), hop: hopStats(), monthStartJst: (24 - SIM.SEASON_TZ_MIN / 60 + 9) % 24
   };
   const tw = SIM.STAGES.tower.platforms.filter(p => !p.ground).sort((a, b) => a.y - b.y)[0];
   g.towerTopM = m1(tw.w);
@@ -219,7 +233,7 @@ function secStart() {
 
 function secControls() {
   const kb = defaultKeys();
-  const rows = [['移動', [kb.left, kb.right].map(keyName)], ['ジャンプ', keyName(kb.jump)], ['しゃがむ', keyName(kb.duck)],
+  const rows = [['移動', [kb.left, kb.right].map(keyName)], ['ジャンプ（すぐ離すと小ジャンプ）', keyName(kb.jump)], ['しゃがむ（空中で押すと急降下）', keyName(kb.duck)],
     [t('kb.attack'), keyName(kb.attack)], ['リロード', keyName(kb.reload)], ['武器の持ち替え', [kb.w1, kb.w2, kb.w3].map(keyName)],
     [t('kb.heal'), keyName(kb.heal)], ['回避ロール', keyName(kb.roll)], ['エモート', [kb.e1, kb.e2, kb.e3, kb.e4].map(keyName)],
     ['エモートとチャットのメニュー', 'T'], ['メニューに戻る（オンライン対戦は試合が終わってから）', 'Esc'], ['試合のあと：もう一度', 'R']];
@@ -345,7 +359,8 @@ function secOnline() {
   const tz = G.monthStartJst;
   return `<section id="online">${sectionHead('online', 'オンライン対戦', 'ほかのプレイヤーとの対戦。1対1と2対2があり、フレンドと部屋を作って遊ぶこともできる。')}
 <div class="grid g-2"><div class="card"><h3>${esc(t('mm.ranked'))}</h3><p>${esc(t('mm.rankedSub'))}。Discord でのログインが必要。</p></div>
-<div class="card"><h3>${esc(t('mm.casual'))}</h3><p>${esc(t('mm.casualSub'))}。ログインしなくても遊べる。</p></div></div>
+<div class="card"><h3>${esc(t('mm.casual'))}</h3><p>${esc(t('mm.casualSub'))}。ログインしなくても遊べる。</p></div>
+<div class="card"><h3>${esc(t('mm.random'))}（1対1）</h3><p>${esc(t('ol.random.desc'))}。持っていく武器は使わない。ログインしなくても遊べる。</p></div></div>
 <h3 class="sub">ランク</h3><p>ランクはブロンズ・アイアン・ゴールド・プラチナ・レジェンド・マスター・チャンピオン・エクリプスの8つで、それぞれにⅠ・Ⅱ・Ⅲがある（全部で24段）。ランクはレートの数字だけで決まり、レートはランクマッチの結果でだけ上下する。最初はレート${SIM.RATE_START}（${rankLabel(1)}）から始まり、${SIM.RATE_FLOOR}より下には下がらない（${SIM.TIER_MIN[1]}未満は「未ランク」の表示）。</p>
 <div class="card tiers">${tiers}</div>
 <h3 class="sub">レートの上がり方</h3><ul class="dots"><li>勝つと、どのランクでも +${SIM.RATE_WIN}。</li><li>負けたときの減り方はランクで決まる：${lossText()}。</li><li>${rankLabel(SIM.RATE_TOP)} から上は、相手とのレートの差で増減が変わる（勝ちは +${SIM.RATE_TOP_GAIN[0]}〜+${SIM.RATE_TOP_GAIN[1]}、負けは -${SIM.RATE_LOSS_MIN[SIM.RATE_TOP]}〜-${SIM.RATE_TOP_LOSS}）。</li><li>試合のスコアで増減の大きさが変わる。勝ち：3-0 は ×${SIM.SCORE_MULT.win[0].toFixed(1)}・3-1 は ×${SIM.SCORE_MULT.win[1].toFixed(1)}・3-2 は ×${SIM.SCORE_MULT.win[2].toFixed(1)}。負け：2-3 は ×${SIM.SCORE_MULT.lose[2].toFixed(1)}・1-3 は ×${SIM.SCORE_MULT.lose[1].toFixed(1)}・0-3 は ×${SIM.SCORE_MULT.lose[0].toFixed(1)}（例：+${SIM.RATE_WIN} の勝ちが 3-0 なら +${Math.round(SIM.RATE_WIN * SIM.SCORE_MULT.win[0])}、3-2 なら +${Math.round(SIM.RATE_WIN * SIM.SCORE_MULT.win[2])}）。試合の途中で抜けた負けは 0-3 と同じ。倍率はランクブーストの前にかかる。</li><li>${rankLabel(SIM.RATE_FLOOR_FROM)}〜${rankLabel(SIM.RATE_FLOOR_TO)} は、段の下限で一度止まる（ちょうど下限のときに負けると、下の段に落ちる）。エクリプスには、この守りはない。</li></ul>

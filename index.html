@@ -3289,7 +3289,7 @@ body.mland .home-hero{height:72vh;}
     <div id="rotate-hint" data-i18n="game.rotate"></div>
     <div id="btns">
       <button ontouchstart="setKey('left',true)" ontouchend="setKey('left',false)" onmousedown="setKey('left',true)" onmouseup="setKey('left',false)"><svg class="i" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg><span data-i18n="btn.left"></span></button>
-      <button ontouchstart="doJump()" onmousedown="doJump()"><svg class="i" viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></svg><span data-i18n="btn.jump"></span></button>
+      <button ontouchstart="doJump()" ontouchend="jumpUp()" ontouchcancel="jumpUp()" onmousedown="doJump()" onmouseup="jumpUp()" onmouseleave="jumpUp()"><svg class="i" viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></svg><span data-i18n="btn.jump"></span></button>
       <button ontouchstart="setKey('right',true)" ontouchend="setKey('right',false)" onmousedown="setKey('right',true)" onmouseup="setKey('right',false)"><svg class="i" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg><span data-i18n="btn.right"></span></button>
       <button class="b-atk" ontouchstart="doAttack()" ontouchend="attackUp()" ontouchcancel="attackUp()" onmousedown="doAttack()" onmouseup="attackUp()" onmouseleave="attackUp()"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span data-i18n="btn.attack"></span></button>
       <button ontouchstart="doDuck(true)" ontouchend="doDuck(false)" onmousedown="doDuck(true)" onmouseup="doDuck(false)"><svg class="i" viewBox="0 0 24 24"><path d="m6 10 6 6 6-6"/></svg><span data-i18n="btn.duck"></span></button>
@@ -3415,8 +3415,8 @@ body.mland .home-hero{height:72vh;}
   </div>
   <div id="tl-rot" data-i18n="tl.rotate"></div>
 </div></div>
-<script src="sim.js?v=68"></script>
-<script src="lang.js?v=91"></script>
+<script src="sim.js?v=69"></script>
+<script src="lang.js?v=92"></script>
 <script>
 /*
  * 【GUN DUEL：チート・改造の禁止について】
@@ -3736,6 +3736,10 @@ var SFX={
   reload:function(){playNoiseFilt(.03,.14,0,'highpass',3500,3500,1);playNoiseFilt(.04,.12,.13,'bandpass',1800,1800,2);},
   spark:function(){playTone(2300,.04,'triangle',.05);},
   hit:function(){playNoiseFilt(.09,.34,0,'bandpass',2500,500,1.1);playPunch(260,60,.14,.28,0,'square');playPunch(90,40,.2,.18,.01,'sine');},
+  // 自分が当てたときの「カチッ」：小さいダメージほど高く短く、大きい一撃は低い芯と明るい響きを足す
+  hitConfirm:function(d){var k=Math.min(1,(d||8)/45);playTone(2600-k*1300,.045,'square',.05+k*.03);playNoiseFilt(.03,.08,0,'highpass',6000,6000,1);if(d>=30){playPunch(180,70,.12,.2,0,'sine');playTone(1760,.14,'triangle',.07,.02);}},
+  ffall:function(){playNoiseFilt(.18,.11,0,'bandpass',700,2400,.9);},   // 急降下：風を切る音
+  fland:function(){playPunch(130,42,.16,.26,0,'sine');playNoiseFilt(.12,.16,0,'lowpass',900,260,.7);},   // 急降下の着地
   shatter:function(){playNoiseFilt(.35,.4,0,'highpass',3000,9000,.6);playNoiseFilt(.25,.3,.04,'bandpass',5000,1500,2);[2093,2637,3136].forEach(function(f,i){playTone(f,.12,'triangle',.07,.03+i*.04);});},
   heal:function(){playNoiseFilt(.3,.09,0,'highpass',4000,8000,.6);playTone(523,.12,'sine',.16);playTone(659,.12,'sine',.16,.07);playTone(880,.12,'sine',.18,.14);playTone(1318,.2,'sine',.16,.2);},
   jump:function(){playSweep(260,560,.09,'sine',.14);playNoiseFilt(.05,.08,0,'highpass',2000,2000,.7);},
@@ -7880,10 +7884,10 @@ function pickMode(m){
   if(!OL.fmt||!olModeOk(m).ok)return;
   if(OL.mode===m)return;
   olLeaveMode();OL.mode=m;renderOnline();
-  if((m==='ranked'||m==='casual')&&OL.fmt!=='2v2')startQueue(m);   // 1v1 は選んだらすぐさがす（2v2 はパーティーを組んでから「さがす」）
+  if((m==='ranked'||m==='casual'||m==='random')&&OL.fmt!=='2v2')startQueue(m);   // 1v1 は選んだらすぐさがす（2v2 はパーティーを組んでから「さがす」）
   olScrollTo('ol-go-sec');
 }
-function olStartQueue(){if(OL.mode==='ranked'||OL.mode==='casual'){if(OL.fmt==='2v2')startQueue2(OL.mode);else startQueue(OL.mode);}}
+function olStartQueue(){if(OL.mode==='ranked'||OL.mode==='casual'||OL.mode==='random'){if(OL.fmt==='2v2')startQueue2(OL.mode==='random'?'casual':OL.mode);else startQueue(OL.mode);}}
 // 今のモードから離れる：さがしている途中ならやめる、作った部屋は閉じる
 function olLeaveMode(){
   if(QUEUE.on)cancelQueue();
@@ -7929,8 +7933,10 @@ var OL_IC={
   '2v2':'<svg viewBox="0 0 32 32"><circle cx="6.5" cy="10" r="2.8"/><circle cx="12" cy="8" r="2.8"/><path d="M2.5 25v-4a4 4 0 0 1 8 0M8 25v-6a4 4 0 0 1 8 0"/><circle cx="20" cy="8" r="2.8"/><circle cx="25.5" cy="10" r="2.8"/><path d="M16 19a4 4 0 0 1 8 0v6M21.5 21a4 4 0 0 1 8 0v4"/></svg>',
   ranked:'<svg viewBox="0 0 32 32"><path d="M16 3l3.6 7.4 8.1 1.2-5.9 5.7 1.4 8.1L16 21.6l-7.2 3.8 1.4-8.1-5.9-5.7 8.1-1.2z"/></svg>',
   casual:'<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11"/><path d="M16 9v7l5 3"/></svg>',
-  friend:'<svg viewBox="0 0 32 32"><circle cx="12" cy="10" r="4"/><path d="M4 26v-3a8 8 0 0 1 16 0v3"/><path d="M24 9v8M20 13h8"/></svg>'
+  friend:'<svg viewBox="0 0 32 32"><circle cx="12" cy="10" r="4"/><path d="M4 26v-3a8 8 0 0 1 16 0v3"/><path d="M24 9v8M20 13h8"/></svg>',
+  random:'<svg viewBox="0 0 32 32"><rect x="5" y="5" width="22" height="22" rx="5"/><circle cx="11" cy="11" r="1.6"/><circle cx="21" cy="11" r="1.6"/><circle cx="16" cy="16" r="1.6"/><circle cx="11" cy="21" r="1.6"/><circle cx="21" cy="21" r="1.6"/></svg>'
 };
+function olModeName(k){return k==='ranked'?t('mm.ranked'):k==='casual'?t('mm.casual'):k==='random'?t('mm.random'):t('ol.friend');}
 function olCard(kind,sel,dim,chk,big,name,sub,desc,me,onclick){
   return'<button class="ol-card'+(big?' big':'')+(sel?' sel':'')+(dim&&!sel?' dim':'')+(chk.ok?'':' off')+'"'+(chk.ok?' onclick="'+onclick+'"':' aria-disabled="true"')+'>'+
     '<span class="ol-badge">✓ '+esc(t('ol.selected'))+'</span>'+
@@ -7940,7 +7946,7 @@ function olCard(kind,sel,dim,chk,big,name,sub,desc,me,onclick){
 }
 function renderOnline(){
   var fm=document.getElementById('ol-fmts');if(!fm)return;
-  var fk=['1v1','2v2'],mk=['ranked','casual','friend'];
+  var fk=['1v1','2v2'],mk=OL.fmt==='2v2'?['ranked','casual','friend']:['ranked','casual','random','friend'];
   fm.innerHTML=fk.map(function(k){
     return olCard(k,OL.fmt===k,!!OL.fmt,olFormatOk(k),true,k,t('ol.'+k+'.sub'),t('ol.'+k+'.desc'),olMeHtml('fmt',k),"pickFormat('"+k+"')");
   }).join('');
@@ -7948,20 +7954,20 @@ function renderOnline(){
   ms.style.display=OL.fmt?'':'none';
   if(OL.fmt){
     document.getElementById('ol-modes').innerHTML=mk.map(function(k){
-      var nm=k==='ranked'?t('mm.ranked'):k==='casual'?t('mm.casual'):t('ol.friend');
+      var nm=olModeName(k);
       return olCard(k,OL.mode===k,!!OL.mode,olModeOk(k),false,nm,'',t('ol.'+k+(OL.fmt==='2v2'?'.desc2':'.desc')),olMeHtml(k,OL.fmt),"pickMode('"+k+"')");
     }).join('');
   }
   gs.style.display=OL.mode?'':'none';
   if(OL.mode){
-    var q=OL.mode==='ranked'||OL.mode==='casual';
+    var q=OL.mode==='ranked'||OL.mode==='casual'||OL.mode==='random';
     document.getElementById('ol-queue').style.display=q?'':'none';
     document.getElementById('ol-friend').style.display=q?'none':'';
     document.getElementById('ol-go-title').textContent=t(q?(OL.fmt==='2v2'?'ol.goQueue2':'ol.goQueue'):(OL.fmt==='2v2'?'ol.goFriend2':'ol.goFriend'));
   }
   renderParty();renderTeamLobby();
   // 上の段階の表示（選んだものは金の丸、今の段階は枠つき）
-  var st=[[t('ol.stepFormat'),OL.fmt||''],[t('ol.stepMode'),OL.mode?(OL.mode==='ranked'?t('mm.ranked'):OL.mode==='casual'?t('mm.casual'):t('ol.friend')):''],[t('ol.stepGo'),'']];
+  var st=[[t('ol.stepFormat'),OL.fmt||''],[t('ol.stepMode'),OL.mode?olModeName(OL.mode):''],[t('ol.stepGo'),'']];
   var cur=!OL.fmt?0:!OL.mode?1:2;
   document.getElementById('ol-steps').innerHTML=st.map(function(x,i){
     return(i?'<li class="sep">›</li>':'')+'<li class="'+(i<cur?'done':i===cur?'cur':'')+'"><i>'+(i<cur?'✓':i+1)+'</i>'+esc(x[0])+(x[1]?'<b>'+esc(x[1])+'</b>':'')+'</li>';
@@ -8077,7 +8083,7 @@ function onWaitMsg(msg){
     if(!waitTick)waitTick=setInterval(tickMatchPanel,250);
     return;
   }
-  WAIT={kind:msg.kind==='pick'?'pick':msg.kind==='stage'?'stage':'prep',until:now+(+msg.ms||0),total:waitTotal(msg),vsUntil:now+(+msg.vsMs||0),
+  WAIT={kind:msg.kind==='pick'?'pick':msg.kind==='stage'?'stage':'prep',until:now+(+msg.ms||0),total:waitTotal(msg),vsUntil:now+(+msg.vsMs||0),fixed:!!msg.fixed,rnd:!!msg.rnd,
     meReady:!!(msg.ready&&msg.ready.me),oppReady:!!(msg.ready&&msg.ready.opp),
     mine:SIM.cleanLoadout(msg.mine,false),opp:msg.opp?SIM.cleanLoadout(msg.opp,true):null,
     stages:msg.stages||null,votes:msg.votes||{},myVote:(msg.votes||{}).me||null};
@@ -8210,7 +8216,7 @@ function renderMatchPanel(){
   var stage=WAIT.kind==='stage',pick=WAIT.kind==='pick',h='';
   var left=Math.max(0,WAIT.until-performance.now()),frac=WAIT.total?left/WAIT.total:1;
   h+='<div class="mp-bar'+(left<3000?' low':'')+'"><i id="mp-bar-fill" style="width:'+(frac*100).toFixed(1)+'%"></i></div>';
-  h+='<div class="mp-head"><b>'+esc(t(stage?'mp.stageTitle':pick?'mp.pickTitle':'mp.weaponTitle'))+'</b><span class="mp-time" id="mp-time">'+waitLeft()+'</span></div>';
+  h+='<div class="mp-head"><b>'+esc(t(stage?'mp.stageTitle':WAIT.rnd?'mp.rndTitle':pick?'mp.pickTitle':'mp.weaponTitle'))+'</b><span class="mp-time" id="mp-time">'+waitLeft()+'</span></div>';
   // ①ステージ：大きなカード3枚（動くプレビュー）。誰が選んだかを札で、そろったら「決定！」
   if(stage){
     h+='<p class="mp-hint">'+esc(t('mp.stageHint'))+'</p><div class="mp-st3">';
@@ -8242,7 +8248,7 @@ function renderMatchPanel(){
   }else who.push({nm:oppInfo.name||t('c.opp'),col:'#FF8A96',lo:WAIT.opp||oppInfo.loadout||[],rd:WAIT.oppReady});
   h+='<div class="mp-opps">';
   who.forEach(function(o){h+='<span class="mp-opp"><b style="color:'+o.col+'">'+esc(o.nm)+'</b>'+o.lo.map(function(id){return mpIcon(id,92,40);}).join('')+(o.rd?'<span class="rd">✓</span>':'')+'</span>';});
-  h+='</div>'+(WAIT.fixed?'<p class="mp-hint">'+esc(t('tl.fixedNote'))+'</p>':'')+'<div class="mp-main'+(WAIT.fixed?' fixed':'')+'"><div class="mp-slots">';
+  h+='</div>'+(WAIT.fixed?'<p class="mp-hint">'+esc(t(WAIT.rnd?'mp.rndNote':'tl.fixedNote'))+'</p>':'')+'<div class="mp-main'+(WAIT.fixed?' fixed':'')+'"><div class="mp-slots">';
   var lock=WAIT.meReady||WAIT.fixed;
   WAIT.mine.forEach(function(id,i){
     var W=WEAPONS[id];
@@ -8362,7 +8368,7 @@ function mstHit(e,me){
 
 function clearPending(){pend.jump=false;pend.shoot=false;pend.heal=false;pend.reload=false;pend.roll=false;}
 function playerInput(){
-  var i={left:!!keys.left,right:!!keys.right,duck:!!keys.duck,fire:!!keys.attack,slot:playerSlot,
+  var i={left:!!keys.left,right:!!keys.right,duck:!!keys.duck,fire:!!keys.attack,jh:!!keys.jump,slot:playerSlot,
     jump:pend.jump,shoot:pend.shoot,heal:pend.heal,reload:pend.reload,roll:pend.roll};
   clearPending();
   return i;
@@ -8410,13 +8416,22 @@ function setDiff(d){
 // 演出（弾の光・爆発・破片など。対戦の結果には関係しない）
 // ホームの背景デモも同じ描画を使うので、演出の入れ物をまとめて差し替えられるようにしておく
 // ============================================================
-function newFx(){return{melee:[],heal:[],boom:[],beam:[],muzzle:[],spark:[],shards:[],num:[],shell:[],smoke:[],dust:[],mark:[],ko:[],ring:[],rw:[],sktx:[],av:{},ft:{}};}   // ring・rw・sktx：スキルの光の輪・巻き戻しの残像・スキル名   // ft：キャラごとの足元の前の状態（土ぼこり）   // av：キャラごとの最後に撃った時刻（反動の動き）
+function newFx(){return{melee:[],heal:[],boom:[],beam:[],muzzle:[],spark:[],shards:[],num:[],shell:[],smoke:[],dust:[],mark:[],ko:[],ring:[],rw:[],sktx:[],hm:[],av:{},ft:{},nudge:{}};}   // hm：自分が当てた印　nudge：撃たれた体を弾の向きへ少し押す（見た目だけ）   // ring・rw・sktx：スキルの光の輪・巻き戻しの残像・スキル名   // ft：キャラごとの足元の前の状態（土ぼこり）   // av：キャラごとの最後に撃った時刻（反動の動き）
 var FX=newFx(),GRADS={};
 function clearFx(){FX=newFx();}
 // ---- 手ごたえ：ヒットストップ（止める）・画面の揺れ・とどめのスロー。見た目だけで、対戦の結果には関係しない ----
-var JUICE={stop:0,shake:0};
+var JUICE={stop:0,shake:0,kx:0};   // kx：自分が撃った反動で、画面を撃つのと反対へ少しずらす
 function addShake(a){if(SETTINGS.shake&&a>JUICE.shake)JUICE.shake=Math.min(9,a);}
 function hitStop(n){if(n>JUICE.stop)JUICE.stop=n;}
+// 撃った反動の画面のずれ（重い武器ほど大きい）。画面の揺れを切っているときは出さない
+var KICK_PX={2:1.3,3:3.6,4:.45,5:3.2,6:.7,7:.8,8:2.4,9:.55,10:2.2,11:4,16:1.6};
+function addKick(wid,dir,big){if(!SETTINGS.shake)return;var k=(KICK_PX[wid]||0)*(big?1.8:1);if(k>0)JUICE.kx=Math.max(-6,Math.min(6,JUICE.kx-dir*k));}
+// 当たった：撃たれた体を弾の向きへ少し押し、自分が当てたときは当たった所に印と「カチッ」
+function hitFeel(e,me){
+  var att=charBySide(e.by),tg=charBySide(e.who),dir=att&&tg?(tg.x>=att.x?1:-1):1;
+  if(tg)FX.nudge[e.who]={dx:dir*Math.min(5,1.5+(e.dmg||8)/10),t:8};
+  if(me!=='-'&&e.by===me&&e.who!==me){FX.hm.push({x:e.x,y:e.y,life:13,max:13,big:(e.dmg||0)>=30});SFX.hitConfirm(e.dmg||8);}
+}
 // ダメージの数字：当たった所から浮かぶ。大きいダメージほど大きく、色も変える
 function addDmgNum(x,y,v,toMe){
   if(!(v>0))return;
@@ -8520,6 +8535,7 @@ function updateFx(){
   FX.mark=FX.mark.filter(function(m){return m.life-->0;});
   FX.num=FX.num.filter(function(n){n.y-=n.life>30?.9:.25;if(n.pop>0)n.pop--;return n.life-->0;});
   FX.ring=FX.ring.filter(live);FX.rw=FX.rw.filter(live);FX.sktx=FX.sktx.filter(function(n){n.y-=.45;return n.life-->0;});
+  FX.hm=FX.hm.filter(live);for(var nk in FX.nudge)if(FX.nudge[nk].t>0)FX.nudge[nk].t--;
   FX.melee=FX.melee.filter(live);FX.heal=FX.heal.filter(live);FX.boom=FX.boom.filter(live);FX.beam=FX.beam.filter(live);FX.muzzle=FX.muzzle.filter(live);
   FX.spark=FX.spark.filter(function(s){s.x+=s.vx;s.y+=s.vy;s.vy+=.18;s.vx*=.96;return s.life-->0;});
   FX.shards=FX.shards.filter(function(s){
@@ -8629,6 +8645,7 @@ function evSound(e,me,mine,trk,styleOf){
         sfxFire(e.wid);
         if(mine&&GP.used&&AV_KICK[e.wid]&&AV_KICK[e.wid][1]>=.18)padRumble(.25,.5,70);   // 重い武器を撃ったら軽く揺らす
         FX.av[e.who]={t:performance.now(),wid:e.wid};
+        if(mine&&me!=='-')addKick(e.wid,e.dir,!!e.pf);
         FX.muzzle.push({x:e.x,y:e.y,dir:e.dir,life:5,col:e.pf?'#FDE68A':WEAPONS[e.wid].color,big:e.wid===5||e.wid===11||e.wid===3||!!e.pf,wid:e.wid});
         if(e.pf){SFX.focusJust();var jc=charBySide(e.who);if(jc){if(!FX.rd)FX.rd=[];FX.rd.push({x:jc.x+CHAR_W/2,y:jc.y-34,life:40,txt:t('focus.just'),col:'#FDE68A'});}if(mine&&me!=='-')addShake(1.4);}   // フォーカスライフルのジャスト
         if(!e.beam)addShell(e.x,e.y,e.dir,e.wid);
@@ -8645,7 +8662,7 @@ function evSound(e,me,mine,trk,styleOf){
       case'focus':if(mine)SFX.focusStart();break;
       case'focusok':SFX.focusReady();break;
       case'hit':
-        SFX.hit();addSparks(e.x,e.y,e.who===me?'#FF8A96':'#FFD27A',7);
+        SFX.hit();addSparks(e.x,e.y,e.who===me?'#FF8A96':'#FFD27A',7);hitFeel(e,me);
         if(e.who===me)feelHit();
         if(e.by===me&&e.sid&&!hitSids[e.sid]){hitSids[e.sid]=1;matchHits++;}
         mstHit(e,me);
@@ -8659,6 +8676,8 @@ function evSound(e,me,mine,trk,styleOf){
       case'dead':koFall(e,styleOf?styleOf(e.who):null);if(me!=='-'){hitStop(8);addShake(7);feelKO(e.who===me);if(e.by===me&&e.who!==me){MST.kills++;SFX.killConfirm();}}break;
       case'heal':SFX.heal();FX.heal.push({x:e.x,y:e.y,life:30});if(mine)MST.heals++;break;
       case'jump':if(mine)SFX.jump();break;
+      case'ffall':SFX.ffall();break;
+      case'fland':SFX.fland();addDust(e.x,e.y,12,2.8,1);if(mine&&me!=='-')addShake(1.2);break;
       case'roll':SFX.roll();rollDust(e.who);if(trk&&mine)ecoTrack('roll');break;
       // スキル：使った瞬間は、その色の輪と名前。反射・分身・巻き戻しはそれぞれの演出
       case'skill':skillUseFx(e);break;
@@ -8880,6 +8899,7 @@ function copyServerChar(c,s){
   c.swT=s.sw||0;c.recT=s.rc||0;c.kbT=s.kb||0;c.bx=s.bx||0;c.by=s.by||0;c.bdir=s.bd||0;
   c.rollT=s.ro||0;c.rollCD=s.rcd||0;c.rollDir=s.rd||1;
   c.skCD=s.sc||0;c.pierce=s.pi?-1:0;c.parryT=s.pa||0;   // スキル：待ち・貫通弾を構えている・反射の構え
+  c.ff=s.ff?1:0;   // 急降下中（見た目）
 }
 function initOlWorld2(){
   if(!olState||!olState.chars||!olState.chars[mySlot])return;
@@ -9024,7 +9044,7 @@ function handleServerFx(fx){
     if(e.t==='dead'){list.push(e);return;}                 // 倒れたかどうかはサーバーが決める
     if(e.t==='hit'){                                        // 火花だけ出す（音はHPの変化で鳴らしている）
       if(achTracks(mySlot))achEvent(e,mySlot);              // 称号の記録（受けたダメージ・残りの体力）。ないと「無傷」と思い込んでしまう
-      addSparks(e.x,e.y,e.who===mySlot?'#FF8A96':'#FFD27A',7);
+      addSparks(e.x,e.y,e.who===mySlot?'#FF8A96':'#FFD27A',7);hitFeel(e,mySlot);
       if(e.who===mySlot)feelHit();
       if(e.dmg>0){   // ダメージの数字と、撃たれたときの揺れ（CPU戦と同じ。ヒットストップはサーバーが時間を進めるので入れない）
         addDmgNum(e.x,e.y,e.dmg,e.who===mySlot);
@@ -9193,7 +9213,7 @@ function olWinsFrom(w){
   if(TEAM2&&Array.isArray(w)){opWins=w[myTeamNo()]||0;oaWins=w[1-myTeamNo()]||0;}
   else{opWins=w[mySlot]||0;oaWins=w[oppSlotOf()]||0;}
 }
-function heldInput(){return{left:!!keys.left,right:!!keys.right,duck:!!keys.duck,fire:!!keys.attack,slot:playerSlot};}
+function heldInput(){return{left:!!keys.left,right:!!keys.right,duck:!!keys.duck,fire:!!keys.attack,jh:!!keys.jump,slot:playerSlot};}
 // フォーカスライフルを離したら、手元で数えた絞りの長さ（fc）も送る。サーバーは差が小さければこちらを使う（通信のゆらぎでジャストを逃さないように）
 function focClaim(i){if(!i.fire&&olMe&&olMe.foc>0)i.fc=olMe.foc;return i;}
 function sendInput(){if(!ws||ws.readyState!==1)return;ws.send(JSON.stringify({type:'input',input:focClaim(heldInput())}));}
@@ -9252,7 +9272,7 @@ function cvMatchEnd(){
   setTimeout(cvPrefetch,1500);   // 次の試合（再戦）の種
   if(!my||!my.mid||!AUTH.token||aiTamper||!my.logs.length)return;
   fetch(httpBase()+'/api/cpu/end',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+AUTH.token},
-    body:JSON.stringify({mid:my.mid,diff:my.diff,stage:selectedStage,loads:my.loads,logs:my.logs,emotes:my.emotes,skill:my.skill||'roll'})})
+    body:JSON.stringify({v:SIM.PROTO,mid:my.mid,diff:my.diff,stage:selectedStage,loads:my.loads,logs:my.logs,emotes:my.emotes,skill:my.skill||'roll'})})
     .then(function(r){return r.json();}).then(function(d){
       if(d&&d.ok&&d.profile){srvAdopt(d.profile,d.rev);candyToast(d.candy,d.ev);saleToast(d.sale);return;}
       if(d&&d.why&&d.why!=='suspect')note(t('c.unverified'));
@@ -9274,7 +9294,7 @@ var aiTamper=false;   // この試合で、外から値を書き換えられた�
 // 試合中、自分とCPUの操作を1フレームずつ記録しておき、同じ世界に同じ操作を入れ直して再生する（計算はいつも同じ結果になる）
 // 記録はこの端末の中だけ。見ている間は、記録・実績・ミッション・ズルの見張りは動かない
 var RP=null,RPREC=null,RP_KEY='gunduel_replay';
-function rpRecStart(){RPREC=difficulty===EMP?null:{v:1,stage:selectedStage,diff:difficulty,look:profile.look,cpuLook:cpuLook,at:Date.now(),rounds:[]};}
+function rpRecStart(){RPREC=difficulty===EMP?null:{v:2,stage:selectedStage,diff:difficulty,look:profile.look,cpuLook:cpuLook,at:Date.now(),rounds:[]};}
 // 武器の持ち替えをしないフレームは「今の武器」を入れておく（記録の形では「変えない」を表せないため）
 function rpPack(i,c){return SIM.packInput(Object.assign({},i,{slot:i.slot===0||i.slot===1||i.slot===2?i.slot:c.wantSlot}));}
 function rpRecFrame(pin,aiIn){
@@ -9286,13 +9306,13 @@ function rpRecFrame(pin,aiIn){
 }
 function rpRecSave(won){
   var R=RPREC;RPREC=null;if(!R||aiTamper||!R.rounds.length)return;
-  var out={v:1,stage:R.stage,diff:R.diff,look:R.look,cpuLook:R.cpuLook,at:R.at,won:!!won,rounds:R.rounds.map(function(r){return{load:r.load,cpu:r.cpu,sk:r.sk,csk:r.csk,a:SIM.logEncode(r.a),b:SIM.logEncode(r.b)};})};
+  var out={v:2,stage:R.stage,diff:R.diff,look:R.look,cpuLook:R.cpuLook,at:R.at,won:!!won,rounds:R.rounds.map(function(r){return{load:r.load,cpu:r.cpu,sk:r.sk,csk:r.csk,a:SIM.logEncode(r.a),b:SIM.logEncode(r.b)};})};
   try{localStorage.setItem(RP_KEY,JSON.stringify(out));}catch(e){}
   renderReplayBtn();
 }
 function rpLoad(){
   try{var R=JSON.parse(localStorage.getItem(RP_KEY)||'null');
-    if(!R||R.v!==1||!SIM.STAGES[R.stage]||!Array.isArray(R.rounds)||!R.rounds.length)return null;
+    if(!R||R.v!==2||!SIM.STAGES[R.stage]||!Array.isArray(R.rounds)||!R.rounds.length)return null;
     for(var i=0;i<R.rounds.length;i++){var r=R.rounds[i];r.A=SIM.logDecode(r.a);r.B=SIM.logDecode(r.b);if(!r.A||!r.B||r.A.length!==r.B.length)return null;}
     return R;}catch(e){return null;}
 }
@@ -9397,7 +9417,7 @@ function cancelQueue(){
 function renderQueue(){
   var wrap=document.getElementById('mm-wait'),btns=document.getElementById('mm-start');
   if(!wrap||!btns)return;
-  var mode=QUEUE.on?QUEUE.mode:(typeof OL==='object'&&OL?OL.mode:''),nm0=t(mode==='ranked'?'mm.ranked':'mm.casual');
+  var mode=QUEUE.on?QUEUE.mode:(typeof OL==='object'&&OL?OL.mode:''),nm0=t(mode==='ranked'?'mm.ranked':mode==='random'?'mm.random':'mm.casual');
   var two=QUEUE.on?!!QUEUE.team:(typeof OL==='object'&&OL&&OL.fmt==='2v2');
   var sb=document.getElementById('mm-start-btn');if(sb)sb.textContent=t(two?'ol.search2':'ol.search',{mode:nm0});
   var sn=document.getElementById('mm-start-note');if(sn)sn.textContent=t(mode==='ranked'?'mm.rankedSub':'mm.casualSub');
@@ -9408,7 +9428,7 @@ function renderQueue(){
   if(scr)scr.classList.toggle('searching',!!QUEUE.on);          // さがしている間は、上の選択肢を隠す
   if(card&&QUEUE.on&&!was&&card.scrollIntoView)card.scrollIntoView({block:'center'});   // 押した直後に見える位置へ
   if(!QUEUE.on)return;
-  var nm=t(QUEUE.mode==='ranked'?'mm.ranked':'mm.casual');
+  var nm=t(QUEUE.mode==='ranked'?'mm.ranked':QUEUE.mode==='random'?'mm.random':'mm.casual');
   document.getElementById('mm-wait-main').textContent=t(QUEUE.team?(PARTY.id?'mm.searching2p':'mm.searching2'):'mm.searching',{mode:nm});
   document.getElementById('mm-wait-time').textContent=t('mm.waited',{sec:QUEUE.waited});
   document.getElementById('mm-wait-sub').textContent=
@@ -9440,9 +9460,10 @@ function doJump(){
   if(bossIntro){skipOverlayFx();return;}
   if(lobbyPhase&&gameMode==='ai'){endLobby();return;}
   if(lobbyPhase)return;
-  pend.jump=true;
+  pend.jump=true;keys.jump=true;   // 押している間は高く跳ぶ（すぐ離すと小ジャンプ）
   if(gameMode==='online')sendInputEv({jump:true});
 }
+function jumpUp(){if(!keys.jump)return;keys.jump=false;if(gameMode==='online')sendInput();}
 function doAttack(){
   if(lobbyPhase)return;
   keys.attack=true;pend.shoot=true;
@@ -9491,6 +9512,7 @@ function handleBindUp(k){
   if(k===keybinds.right)keys.right=false;
   if(k===keybinds.duck)keys.duck=false;
   if(k===keybinds.attack)keys.attack=false;
+  if(k===keybinds.jump)keys.jump=false;
   if(gameMode==='online')sendInput();
 }
 function onGameScreen(){return document.getElementById('game-screen').style.display!=='none';}
@@ -9599,9 +9621,9 @@ window.addEventListener('orientationchange',updateMland);
     if(len>R*1.5){ox=x-dx/len*R*1.5;oy=y-dy/len*R*1.5;dx=x-ox;dy=y-oy;len=R*1.5;place(base,ox,oy);}   // 指が離れすぎたら、台がついてくる
     var k=len>R?R/len:1;place(knob,ox+dx*k,oy+dy*k);
     setMoveKeys(dx<-R*.25,dx>R*.25,dy>R*.5);
-    if(dy<-R*.75&&-dy>Math.abs(dx)){if(!flick){flick=true;doJump();}}else if(dy>-R*.35)flick=false;
+    if(dy<-R*.75&&-dy>Math.abs(dx)){if(!flick){flick=true;doJump();}}else if(dy>-R*.35){if(flick)jumpUp();flick=false;}   // 上へはじいたまま＝高く、すぐ戻す＝小ジャンプ
   });
-  function end(e){if(e.pointerId!==sid)return;sid=null;setMoveKeys(false,false,false);rest();}
+  function end(e){if(e.pointerId!==sid)return;sid=null;setMoveKeys(false,false,false);if(flick)jumpUp();flick=false;rest();}
   zone.addEventListener('pointerup',end);zone.addEventListener('pointercancel',end);
   // ボタン：押した瞬間に反応（指を離すまで押しっぱなし）
   function btn(id,down,up){
@@ -9616,7 +9638,7 @@ window.addEventListener('orientationchange',updateMland);
     function rel(){if(!el.classList.contains('on'))return;el.classList.remove('on');if(up)up();}
     el.addEventListener('pointerup',rel);el.addEventListener('pointercancel',rel);el.addEventListener('lostpointercapture',rel);
   }
-  btn('tp-atk',doAttack,attackUp);btn('tp-jump',doJump);btn('tp-reload',doReload);btn('tp-heal',doHeal);btn('tp-roll',doRoll);
+  btn('tp-atk',doAttack,attackUp);btn('tp-jump',doJump,jumpUp);btn('tp-reload',doReload);btn('tp-heal',doHeal);btn('tp-roll',doRoll);
   document.querySelectorAll('#tp-weps .tp-w').forEach(function(b){
     b.addEventListener('pointerdown',function(e){e.preventDefault();if(acTrusted(e))setWeapon(+b.getAttribute('data-w'));});
   });
@@ -9749,6 +9771,7 @@ function pollPad(){
     else if(WAIT&&gameMode==='online')matchReady();
   }
   if(hit(0)||hit(12))doJump();
+  if(!now[0]&&!now[12]&&(GP.prev[0]||GP.prev[12]))jumpUp();
   if(hit(7))doAttack();
   if(!now[7]&&GP.prev[7])attackUp();
   if(hit(2))doReload();
@@ -14376,8 +14399,15 @@ function drawChar(s,isMe,o){
   if(s.hit>0&&!hitNew&&Math.sin(frame*.8)>0)ctx.globalAlpha=.3;
   // 伸び縮み：跳び上がる間は縦に伸び、着地の瞬間はつぶれる（足元を中心に）
   var ft=FX.ft&&FX.ft[s.side],sqx=1,sqy=1;
-  if(!s.onGround&&(s.vy||0)<-2){var st=Math.min(1,-(s.vy||0)/13);sqx=1-.07*st;sqy=1+.09*st;}
+  if(!s.onGround&&s.ff){sqx=.9;sqy=1.13;}   // 急降下：細く縦に伸びる
+  else if(!s.onGround&&(s.vy||0)<-2){var st=Math.min(1,-(s.vy||0)/13);sqx=1-.07*st;sqy=1+.09*st;}
   else if(s.onGround&&ft&&ft.land!=null){var lk=(frame-ft.land);if(lk>=0&&lk<7){var sq=(1-lk/7)*Math.min(1,(ft.lv||8)/12);sqx=1+.12*sq;sqy=1-.12*sq;}}
+  var nud=FX.nudge&&FX.nudge[s.side];if(nud&&nud.t>0)ctx.translate(nud.dx*nud.t/8,0);   // 撃たれた瞬間、弾の向きへ少し押される
+  if(!s.onGround&&s.ff&&fxOn(1)){   // 急降下：上へ流れる風の線
+    ctx.save();ctx.globalCompositeOperation='lighter';ctx.strokeStyle='rgba(225,238,255,.72)';ctx.lineWidth=1.6;ctx.lineCap='round';ctx.beginPath();
+    for(var fl=0;fl<4;fl++){var lx=cx2-9+fl*6+((frame+fl*3)%4),ly=s.y-4-((frame*3+fl*11)%14),ll=10+(fl%2)*7;ctx.moveTo(lx,ly);ctx.lineTo(lx,ly-ll);}
+    ctx.stroke();ctx.restore();
+  }
   if(sqx!==1){ctx.translate(cx2,s.y+CHAR_H);ctx.scale(sqx,sqy);ctx.translate(-cx2,-(s.y+CHAR_H));}
   var moving=Math.abs(s.vx||0)>.6&&s.onGround&&!s.ducking,A=charAnim(s,W,moving),ch=cheerOf(s);
   if(s.rollT>0){   // 回避ロール：体を丸めて1回転。無敵の間は少し透けて、残像を引く
@@ -14576,6 +14606,12 @@ function drawEffects(shotList){
       var fg=ctx.createLinearGradient(x,0,x+m.dir*L,0);fg.addColorStop(0,'rgba(255,248,220,1)');fg.addColorStop(1,'rgba(255,160,70,0)');ctx.fillStyle=fg;ctx.fill();
     }else{ctx.beginPath();ctx.moveTo(x,m.y-(m.big?5:3));ctx.lineTo(x+m.dir*(m.big?16:10),m.y);ctx.lineTo(x,m.y+(m.big?5:3));ctx.closePath();ctx.fill();}
     ctx.restore();
+  });
+  FX.hm.forEach(function(h){   // 自分が当てた印：当たった所に「×」が広がって消える（大きい一撃は金色で大きく）
+    var k=h.life/h.max,x=wx(h.x),r=(h.big?8:5)+(1-k)*(h.big?8:5),L=h.big?6:4;
+    ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=Math.min(1,k*1.4);ctx.strokeStyle=h.big?'#FFE08A':'#FFFFFF';ctx.lineWidth=h.big?2.2:1.5;ctx.lineCap='round';
+    ctx.beginPath();for(var q=0;q<4;q++){var an=Math.PI/4+q*Math.PI/2,ca=Math.cos(an),sa=Math.sin(an);ctx.moveTo(x+ca*r,h.y+sa*r);ctx.lineTo(x+ca*(r+L),h.y+sa*(r+L));}
+    ctx.stroke();ctx.restore();
   });
   FX.melee.forEach(function(m){
     ctx.save();ctx.strokeStyle=m.color;ctx.lineCap='round';
@@ -16426,6 +16462,7 @@ function drawScene(){
   }
   var sk=JUICE.shake;
   ctx.save();if(sk>.2)ctx.translate((Math.random()-.5)*2*sk,(Math.random()-.5)*2*sk);   // 画面の揺れ
+  if(JUICE.kx)ctx.translate(JUICE.kx,0);   // 撃った反動
   updateZoom();
   if(CAMZ.z>1.001){ctx.scale(CAMZ.z,CAMZ.z);ctx.translate(-CAMZ.x,-CAMZ.y);}   // ズーム（見た目だけ）
   // 寄る中心は画面の中に収める（離れた場所・穴に落ちたキャラでも、画面が大きくずれないように）
@@ -16503,7 +16540,7 @@ function loop(ts){
   accumulator+=delta;
   while(accumulator>=FRAME_MS){
     accumulator-=FRAME_MS;
-    JUICE.shake=JUICE.shake>.2?JUICE.shake*.86:0;
+    JUICE.shake=JUICE.shake>.2?JUICE.shake*.86:0;JUICE.kx=Math.abs(JUICE.kx)>.05?JUICE.kx*.76:0;
     if(JUICE.stop>0){JUICE.stop--;if(gameMode!=='online')continue;}   // ヒットストップ：ほんの一瞬、時間を止める
     frame++;
     if(gameMode==='ai'&&!lobbyPhase)gameUpdateLocal();
@@ -16606,7 +16643,7 @@ function drawBgFx(tm){
 
 // 画面のボタン（onclick など）から呼ばれる関数だけを外に出す
 [toggleMute,updateTosBtn,agreeTos,backToMenu,createRoom,joinRoom,startQueue,cancelQueue,showRankScreen,matchReady,pickMatchSlot,pickMatchWeapon,discordLogin,doLogout,
- doAttack,attackUp,doDuck,doHeal,doJump,doReload,setKey,setWeapon,setDiff,resetKeybinds,editProfileText,bioFocus,bioDone,lookFilter,lookSort,lookZoomToggle,lookReset,pickTitle,pickBg,pickBadge,pickLookTab,pickLook,hoverLook,passScroll,openLoginBonus,closeLoginBonus,claimLoginBonus,hideSplash,showShopScreen,shopBuy,shopGiftClaim,shopTab,gemKind,gemNewOnly,gemBuy,showPassScreen,ecoSeaClaim,pickBadgeKind,openMissions,closeMissions,pickEmoSlot,pickEmote,doEmote,toggleEmoteMenu,doRoll,openCrateScreen,closeCrateScreen,crateTap,crateAgain,crateEquip,clanGo,clanOpen,clanSearch,clanJoin,clanUnrequest,clanAccept,clanDecline,clanMby,clanForm,clanF,clanSubmit,clanLogMore,clanInvAnswer,showHistory,histFriend,histInvite,openPlayer,closePlayer,pmFriend,pmInvite,pmRowTap,claimMission,claimSea,misTab,openGifts,closeGifts,giftTab,giftClaim,giftF,giftAddItem,giftDelItem,giftTitle,giftAsk,giftAskCancel,giftSend,giftStop,randomizeLook,setLang,setVolume,setFxOpt,testSe,closeSettings,
+ doAttack,attackUp,doDuck,doHeal,doJump,jumpUp,doReload,setKey,setWeapon,setDiff,resetKeybinds,editProfileText,bioFocus,bioDone,lookFilter,lookSort,lookZoomToggle,lookReset,pickTitle,pickBg,pickBadge,pickLookTab,pickLook,hoverLook,passScroll,openLoginBonus,closeLoginBonus,claimLoginBonus,hideSplash,showShopScreen,shopBuy,shopGiftClaim,shopTab,gemKind,gemNewOnly,gemBuy,showPassScreen,ecoSeaClaim,pickBadgeKind,openMissions,closeMissions,pickEmoSlot,pickEmote,doEmote,toggleEmoteMenu,doRoll,openCrateScreen,closeCrateScreen,crateTap,crateAgain,crateEquip,clanGo,clanOpen,clanSearch,clanJoin,clanUnrequest,clanAccept,clanDecline,clanMby,clanForm,clanF,clanSubmit,clanLogMore,clanInvAnswer,showHistory,histFriend,histInvite,openPlayer,closePlayer,pmFriend,pmInvite,pmRowTap,claimMission,claimSea,misTab,openGifts,closeGifts,giftTab,giftClaim,giftF,giftAddItem,giftDelItem,giftTitle,giftAsk,giftAskCancel,giftSend,giftStop,randomizeLook,setLang,setVolume,setFxOpt,testSe,closeSettings,
  selectCpuLevel,selectStage,showModeScreen,showProfileScreen,pfTab,showRoomScreen,showSettingsScreen,showStageScreen,showCpuScreen,
  showLoadoutScreen,closeLoadout,pickLoadoutSlot,pickLoadoutWeapon,stageStep,pickStageIdx,confirmStage,copyFid,
  showSkillScreen,skillPick,skillPull,skGachaTap,skGachaUse,skGachaClose,
